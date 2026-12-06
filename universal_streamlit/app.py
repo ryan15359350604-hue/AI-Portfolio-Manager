@@ -175,7 +175,7 @@ button[data-baseweb="tab"] {font-weight:650;color:#496181;}button[data-baseweb="
 @media(min-width:1100px){[data-testid="stMainBlockContainer"]{padding-top:1rem!important;}}
 @media(max-width:800px){.block-container{padding:.8rem;}h1{font-size:1.6rem!important;}[data-testid="stSidebar"]{min-width:210px!important;max-width:210px!important;}}
 </style>''',unsafe_allow_html=True)
-DEFAULTS={'age':35,'risk_aversion':3.0,'wealth':250000.0,'income':90000.0,'horizon':25,'retirement_age':65,'currency':'CAD','reserve':30000.0,'esg':0,'expenses':45000.0,'wage_growth':2.0,'expense_growth':2.0,'inheritance':0.0,'messages':[],'results':{},'proposals':[],'preferences':'','tickers':'','demo':False,'allow_short':False,'custom_return':False,'desired_return_pct':8.0,'risk_days':21,'max_var':10.0,'max_es':15.0,'rf':3.0,'inflation':2.0,'frequency':'Quarterly','after_shock':True,'eq_shock':-20.0,'yield_shock':100,'fx_shock':5.0}
+DEFAULTS={'bond_inputs':[],'age':35,'risk_aversion':3.0,'wealth':250000.0,'income':90000.0,'horizon':25,'retirement_age':65,'currency':'CAD','reserve':30000.0,'esg':0,'expenses':45000.0,'wage_growth':2.0,'expense_growth':2.0,'inheritance':0.0,'messages':[],'results':{},'proposals':[],'preferences':'','tickers':'','demo':False,'allow_short':False,'custom_return':False,'desired_return_pct':8.0,'risk_days':21,'max_var':10.0,'max_es':15.0,'rf':3.0,'inflation':2.0,'frequency':'Quarterly','after_shock':True,'eq_shock':-20.0,'yield_shock':100,'fx_shock':5.0}
 for k,v in DEFAULTS.items():
     if k not in st.session_state: st.session_state[k]=v
 
@@ -210,6 +210,13 @@ with st.sidebar:
 def snapshot():
     s=st.session_state
     payload = {'schema_version':'2.0','client':{'age':s.age,'risk_aversion':s.risk_aversion,'wealth':s.wealth,'annual_gross_income':s.income,'horizon_years':s.horizon,'retirement_age':s.retirement_age,'base_currency':s.currency,'emergency_reserve':s.reserve,'wealth_includes_reserve':True,'deployable_wealth':max(0,s.wealth-s.reserve),'esg_strength':s.esg,'annual_expenses':s.expenses,'wage_growth':s.wage_growth/100,'expense_growth':s.expense_growth/100,'inheritance_target':s.inheritance},'preferences':s.preferences,'market':{'universe':s.get('universe','US only'),'reviewed_tickers':[t.strip().upper() for t in s.tickers.split(',') if t.strip()],'risk_free_rate':s.get('rf',3.0)/100,'inflation':s.get('inflation',2.0)/100,'forecast_method':'Team model pending','fx_quote':'CAD per USD'},'risk':{'confidence':s.get('confidence',0.95),'horizon_trading_days':s.get('risk_days',21),'max_var':s.get('max_var',10.0)/100,'max_es':s.get('max_es',15.0)/100},'constraints':{'allow_short':s.allow_short,'allow_borrowing':False,'allow_negative_cash':False,'use_short_proceeds_for_longs':False,'short_collateral_required':True,'funding_limit':'deployable_wealth'},'policy':{'rebalance_frequency':s.get('frequency','Quarterly'),'shock_review':s.get('after_shock',True)},'stress':{'equity_return':s.get('eq_shock',-20.0)/100,'yield_delta_bps':s.get('yield_shock',100),'fx_return':s.get('fx_shock',5.0)/100},'goals':s.get('goals',[]),'results':dict(s.results)}
+    bond_rows = s.get('bond_inputs', [])
+    payload['market']['asset_classes'] = {
+        row['ticker']: 'Bond' for row in bond_rows
+    }
+    payload['market']['bond_ytm'] = {
+        row['ticker']: row['ytm_percent'] / 100 for row in bond_rows
+    }
     payload['constraints'].update(return_targets(s.results.get('required_return',{}),s.custom_return,s.desired_return_pct,s.results.get('return_risk',{})))
     payload['constraints']['use_custom_return_target']=s.custom_return
     return payload
@@ -332,9 +339,44 @@ elif page=='Portfolio':
         a,b=st.columns(2)
         a.number_input('Risk-free rate · %',key='rf');b.number_input('Expected inflation · %',key='inflation')
         st.caption('Short-selling permission is set in Client & AI. Borrowing is disabled for every portfolio.')
+        st.subheader('Bond inputs')
+        st.caption('For each selected bond ETF, enter its published portfolio YTM as a percentage. Include its ticker in the reviewed shortlist.')
+        bond_table = st.data_editor(
+            pd.DataFrame(st.session_state.bond_inputs, columns=['ticker', 'ytm_percent']),
+            num_rows='dynamic', hide_index=True, width='stretch', key='bond_input_editor',
+            column_config={
+                'ticker': st.column_config.TextColumn('Bond ticker', required=True),
+                'ytm_percent': st.column_config.NumberColumn(
+                    'Annual YTM (%)', min_value=-99.0, format='%.3f', required=True
+                ),
+            },
+        )
+        bond_rows = []
+        bond_errors = []
+        seen_bonds = set()
+        reviewed = {t.strip().upper() for t in st.session_state.tickers.split(',') if t.strip()}
+        for row in bond_table.to_dict('records'):
+            ticker = str(row.get('ticker') or '').strip().upper()
+            value = row.get('ytm_percent')
+            if not ticker and pd.isna(value):
+                continue
+            if not ticker or pd.isna(value) or not finite_return(value):
+                bond_errors.append('Complete both ticker and YTM for each bond.')
+                continue
+            if ticker in seen_bonds:
+                bond_errors.append(f'Duplicate bond ticker: {ticker}')
+                continue
+            seen_bonds.add(ticker)
+            if ticker not in reviewed:
+                bond_errors.append(f'Add {ticker} to the reviewed ticker shortlist.')
+            bond_rows.append({'ticker': ticker, 'ytm_percent': float(value)})
+        st.session_state.bond_inputs = bond_rows
+        for message in bond_errors:
+            st.error(message)
+
         a,b,c=st.columns(3)
-        if a.button('Download market data'):run('market_data')
-        if b.button('Estimate returns & beta'):run('return_risk')
+        if a.button('Download market data', disabled=bool(bond_errors)):run('market_data')
+        if b.button('Estimate returns & beta', disabled=bool(bond_errors)):run('return_risk')
         if c.button('Optimize portfolio',type='primary'):run('optimization')
         result('market_data');result('return_risk');result('optimization')
     invalidate()
