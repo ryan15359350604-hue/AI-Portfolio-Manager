@@ -20,11 +20,11 @@ def _age_factor(age):
     return 0.70
 
 
-def _solve(means, covariance, cash_rate, aversion, target, risk, allow_short, alphas):
+def _solve(means, covariance, cash_rate, aversion, target, risk, short_indices, alphas):
     size = len(means)
     identity = np.eye(size)
     # One unit of additional cash collateral per unit short, plus segregated proceeds.
-    exposure = np.concatenate((identity, -identity), axis=1) if allow_short else identity
+    exposure = np.concatenate((identity, -identity[:, short_indices]), axis=1)
     premiums = (means - cash_rate) @ exposure
     # Penalize equity exposure that runs against CAPM alpha in either direction.
     alpha_penalties = np.maximum(-(alphas @ exposure), 0.0)
@@ -178,7 +178,9 @@ def run(payload: dict) -> dict:
         result = _solve(
             means, covariance, cash_rate, aversion / age_factor, target,
             (horizon / TRADING_DAYS, var_limit, es_limit, confidence),
-            constraints.get("allow_short", False), alphas,
+            [i for i, ticker in enumerate(tickers)
+             if constraints.get("allow_short", False) and estimates[ticker]["asset_class"] == "Equity"],
+            alphas,
         )
         result["minimum_expected_return"] = target
         result["age_factor"] = age_factor
@@ -211,7 +213,8 @@ def run(payload: dict) -> dict:
             "rationale": (
                 f"Uses age-adjusted risk aversion ({age_factor:.0%} allocation factor) and penalizes equity "
                 "positions that oppose expected alpha. Enforces the return floor, funding rules, and normal "
-                "VaR and ES limits. Shorts require 100% additional cash collateral. Cash earns the modeled "
+                "VaR and ES limits. Bonds are long-only. Borrowing is prohibited; long purchases plus "
+                "short collateral fit within investable wealth. Equity shorts require 100% additional cash collateral. Cash earns the modeled "
                 "risk-free rate, including restricted balances. Short-borrow and trading fees are excluded."
             ),
         })
