@@ -7,6 +7,8 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 
+from .bond_yields import BOND_SOURCES, fetch_bond_ytm
+
 
 def _download(tickers, start, end):
     data = yf.download(
@@ -39,13 +41,14 @@ def run(payload: dict) -> dict:
         currencies = {"SPY": "USD", "^GSPC": "USD"}
         classes = {}
         supplied_classes = market.get("asset_classes", {})
+        bond_observations = {}
         for ticker in tickers:
             info = yf.Ticker(ticker).get_info()
             currency = info.get("currency")
             if not currency:
                 raise ValueError(f"Yahoo did not identify {ticker}'s price currency.")
             currencies[ticker] = currency
-            asset_class = supplied_classes.get(ticker)
+            asset_class = "Bond" if ticker in BOND_SOURCES else supplied_classes.get(ticker)
             if asset_class is None:
                 if info.get("quoteType") == "EQUITY":
                     asset_class = "Equity"
@@ -58,6 +61,8 @@ def run(payload: dict) -> dict:
             if asset_class not in {"Equity", "Bond"}:
                 raise ValueError(f"Provide market.asset_classes for {ticker}; Yahoo classification is ambiguous.")
             classes[ticker] = asset_class
+            if asset_class == "Bond":
+                bond_observations[ticker] = fetch_bond_ytm(ticker)
 
         prices = _download(symbols, start, end)[symbols]
         for currency in set(currencies.values()):
@@ -85,17 +90,14 @@ def run(payload: dict) -> dict:
             "risk_free_currency": base_currency,
             "risk_free_source": "Workspace annual risk-free assumption, constant across the estimation window",
             "asset_classes": classes,
-            "bond_ytm": market.get("bond_ytm", {}),
+            "bond_ytm": {ticker: item["ytm"] for ticker, item in bond_observations.items()},
+            "bond_ytm_sources": bond_observations,
             "adjusted_close": rows.to_dict("records"),
             "risk_free_rates": [{"date": day, "rate": float(rate)} for day in rows["date"]],
             "as_of_date": rows["date"].iloc[-1],
             "observations": len(rows),
         }
-        missing_yields = [t for t in tickers if classes[t] == "Bond" and t not in result["bond_ytm"]]
-        result["message"] = (
-            "Prices downloaded. Supply annual decimal market.bond_ytm for: " + ", ".join(missing_yields)
-            if missing_yields else "Adjusted prices are ready for return estimation."
-        )
+        result["message"] = "Adjusted prices and published bond YTMs are ready for return estimation."
         json.dumps(result, allow_nan=False)
         return result
     except Exception as error:
