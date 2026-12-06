@@ -8,6 +8,7 @@ import pandas as pd
 import yfinance as yf
 
 from .bond_yields import BOND_SOURCES, fetch_bond_ytm
+from .bond_observations import validate_observation
 
 
 def _download(tickers, start, end):
@@ -41,6 +42,7 @@ def run(payload: dict) -> dict:
         currencies = {"SPY": "USD", "^GSPC": "USD"}
         classes = {}
         supplied_classes = market.get("asset_classes", {})
+        ai_yields = payload.get("results", {}).get("bond_yields", {}).get("observations", {})
         bond_observations = {}
         for ticker in tickers:
             info = yf.Ticker(ticker).get_info()
@@ -48,7 +50,7 @@ def run(payload: dict) -> dict:
             if not currency:
                 raise ValueError(f"Yahoo did not identify {ticker}'s price currency.")
             currencies[ticker] = currency
-            asset_class = "Bond" if ticker in BOND_SOURCES else supplied_classes.get(ticker)
+            asset_class = "Bond" if ticker in BOND_SOURCES or ticker in ai_yields else supplied_classes.get(ticker)
             if asset_class is None:
                 if info.get("quoteType") == "EQUITY":
                     asset_class = "Equity"
@@ -62,7 +64,13 @@ def run(payload: dict) -> dict:
                 raise ValueError(f"Provide market.asset_classes for {ticker}; Yahoo classification is ambiguous.")
             classes[ticker] = asset_class
             if asset_class == "Bond":
-                bond_observations[ticker] = fetch_bond_ytm(ticker)
+                if ticker in ai_yields:
+                    item = ai_yields[ticker]
+                    bond_observations[ticker] = validate_observation(
+                        item, tickers, {item["source_url"]}
+                    )
+                else:
+                    bond_observations[ticker] = fetch_bond_ytm(ticker)
 
         prices = _download(symbols, start, end)[symbols]
         for currency in set(currencies.values()):
