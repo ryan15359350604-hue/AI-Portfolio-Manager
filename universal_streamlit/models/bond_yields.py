@@ -62,8 +62,7 @@ def fetch_bond_ytm(ticker):
     url = BOND_SOURCES.get(ticker)
     if url is None:
         raise ValueError(
-            f"Automatic YTM is unavailable for {ticker}. Select a supported bond ETF: "
-            + ", ".join(BOND_SOURCES)
+            f"{ticker} is eligible for selection, but its issuer YTM data source is not connected yet."
         )
     request = Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "en-GB,en;q=0.9"})
     with urlopen(request, timeout=30) as response:
