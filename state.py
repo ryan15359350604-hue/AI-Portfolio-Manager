@@ -23,10 +23,12 @@ def secret(k,d=''):
     except (FileNotFoundError,KeyError):return os.getenv(k,d)
 
 def apply_proposal(p):
+    """Apply reviewed inputs and clear only calculations affected by actual changes."""
+    invalidate()
     for k,v in p.get('values',{}).items():
         if k in {'risk_aversion','expenses','wage_growth','expense_growth','reserve','tickers'}:st.session_state[k]=v
     st.session_state.proposals=[]
-    st.session_state.results={}
+    invalidate()
 
 def build_payload(s):
     """Build the public model payload; session credentials are intentionally excluded."""
